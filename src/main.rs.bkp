@@ -1,0 +1,310 @@
+use std::env;
+use std::process;
+use std::fs;
+use std::io::Error;
+use std::collections::HashMap;
+
+fn splice_lines(src : String) -> String {
+    
+    if src.len() == 0 {
+        println!("The file was empty");
+        process::exit(1);
+    }
+    let mut spliced = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+        
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek() == Some(&'\n') {
+            chars.next();
+            continue;
+        } else {
+            spliced.push(c);
+        }
+    }
+    spliced.shrink_to_fit();
+    spliced
+}
+
+fn _get_name_def (name_def : &str) -> (String, String) {
+   
+    let mut name : String = String::with_capacity(name_def.len());
+    let mut definition : String = String::with_capacity(name_def.len());
+    let mut reached_hashtag : bool = false;
+
+    //TODO :  get name definition tuple from string
+    
+    for c in name_def.chars() {
+        if c == '=' {
+            reached_hashtag = true;
+            continue;
+        }
+        if !reached_hashtag {
+            name.push(c);
+        } else {
+            definition.push(c);
+        }
+    }
+
+    return (name, definition);
+}
+fn _get_cc_def(args : &[String], _defines : &mut HashMap<String, String>) {
+
+    /* Need :   -D name
+     *          --define-macro=name
+     *          --define-macro name
+     *          -D name=definition 
+     *          --define-macro=name=definition
+     *          --define-macro name=definition
+     *          -U name
+     *          --undefine-macro=name
+     *          --undefine-macro name
+     */
+
+    let args_length : usize = args.len();
+    let mut i : usize = 0;
+    // TODO : make sure it works
+    while i < args_length {
+        let s : &String = &args[i]; 
+        match s.as_str() {
+            "-U" | "--undefine-macro" => {
+                if i + 1 < args_length { 
+                    _defines.remove(&args[i + 1]);
+                    i += 1;
+                } else {
+                    println!("No macro specified for undefine.");
+                    process::exit(1);
+                }
+            }
+            "-D" | "--define-macro" => {
+                if i + 1 < args_length {
+                    let (name, def) = _get_name_def(&args[i + 1]);
+                    _defines.insert(name, def);
+                    i += 1;
+                } else {
+                    println!("Error defining macro, check that all parameters where specified");
+                    process::exit(1);
+                }
+            }
+            _ if s.starts_with("--undefine-macro=") => {
+                let name : String = s["--undefine-macro=".len()..].to_string();
+                _defines.remove(&name);
+            }
+            _ if s.starts_with("--define-macro=") => {
+                let (name, def) = _get_name_def(&s["--define-macro=".len()..]);
+                _defines.insert(name, def);
+            }
+            _ => {}
+            //fuck off
+        } 
+        i += 1;
+    }
+}
+
+//fn _get_defines(src : String, _defines : HashMap<String, String>) -> String {
+//
+//    let mut no_def : String = String::with_capacity(src.len());
+//    let mut quote_count : u16 = 0;
+//    let mut chars = src.chars().peekable();
+//
+//    while let Some(c) = chars.next() {
+//        if c == '"' { quote_count += 1 }
+//        // if not in a string litteral and #
+//        if c == '#' && quote_count % 2 == 0 {
+//            chars.next();
+//            while c == ' ' || c == '\t' {
+//                chars.next();
+//            }
+//            let mut buf_aft_hashtag : String = String::with_capacity(src.len()); // probably overkill
+//            while c != ' ' || c != '\t' {
+//                buf_aft_hashtag.push(c);
+//                chars.next();
+//            }
+//            if buf_aft_hashtag == "define" {
+//            // TODO : finish
+//            }
+//        } else {
+//            no_def.push(c);
+//        }
+//    }
+//    no_def.shrink_to_fit();
+//    no_def
+//
+//}
+
+// this function pastes header contents into the source string
+// (or fails with an error !)
+fn include_header(src : &str) -> String
+{
+    // default include directory
+    let include_path : String = "/usr/include/";
+    // current path for local includes
+    let current_path : String = env::current_dir()?.display();
+    let mut local : Boolean = false;
+    
+    // loop over source string
+    // accumulate chars
+    // if '#', check for include keyword and handle appropriately
+    let include_src : String = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    while let Some(c) = chars.next() {
+        // check for include keyword after #
+        if c == '#' {
+            // acc word in string
+            let mut potential_include : String = String::with_capacity("include".len());
+            while potential_include.len() < "include".len() 
+                  && Some(p) = chars.next() 
+            {
+                potential_include.push(c);
+            }
+            // abort and continue if it's not an include
+            if potential_include != "include" {
+                include_src.push('#');
+                include_src.push(potential_include);
+                continue;
+            }
+            // if it is an include, add include source            
+            // get file name for include
+            let mut file_name : String = String::with_capacity(1000);
+            while file_name.len() < 1000
+                  && Some(f) = chars.next()
+                  && f != '\n'
+            {
+                if f != ' '
+                {
+                    match f
+                    {
+                    '"' => {
+                        while Some(p) = chars.next() && p != '"'
+                            file_name.push(f); 
+                        local = true
+                        break;
+                    }
+                    '<' => {
+                        while Some(p) = chars.next() && p != '>'
+                            file_name.push(f); 
+                        local = false
+                        break;
+                    _ => 
+                    }
+                }
+            }
+            // set local / global include dir prefix accordingly
+            let mut full_include_path : String;
+            if local == true
+                full_include_path = current_path;
+            else
+                full_include_path = include_path;
+
+            full_include_path = full_include_path.push_str(file_name);
+
+            // fetch from filesystem
+            let mut include_str : String = fs::read_to_string(full_include_path)?;
+            // error match
+            match include_str {
+                Ok(ref result) => include_src = include_src.push_str(include_str),
+                Err(e) => {
+                    println!("Error opening file : {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        else
+        {
+            include_src.push(c);
+        }
+    }
+    include_src
+}
+
+fn remove_comments(src : &str) -> String {
+    let mut clean_src : String = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c == '/' && chars.peek() == Some(&'/') {
+            chars.next();
+
+            while chars.peek() != Some(&'\n') {
+                chars.next();
+            }
+            continue;
+        }
+        if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+
+            while let Some(next_c) = chars.next() {
+                if next_c == '*' && chars.peek() == Some(&'/') {
+                    chars.next();
+                    break;
+                }
+            }
+            continue;
+        }
+        clean_src.push(c);
+    }
+    clean_src
+}
+
+fn main() {
+    let args : Vec<String> = env::args().collect();    
+    
+    if !(args.len() > 1) {
+        println!("No arguments provided");
+        process::exit(1);
+    }
+
+    let given_src : String = env::args().nth(1).expect("No path given for the source");
+
+    let path = std::path::PathBuf::from(given_src);
+
+    println!("The path is {:?}", path);
+
+    let contents : Result<String, Error> = fs::read_to_string(path);
+
+    match contents {
+        Ok(ref result) => println!("The contents of the file are :\n{}", result),
+        Err(e) => {
+            println!("Error opening file : {}", e);
+            process::exit(1);
+        }
+    }
+
+    let spliced_src : String = splice_lines(contents.unwrap());
+
+    println!("The spliced source is :\n{}", spliced_src);
+
+    //let mut defines : HashMap<String, String> = HashMap::new();
+
+    //get_cc_def(&args, &mut defines);
+
+    let clean_src : String = remove_comments(&spliced_src);
+
+    println!("The clean source is :\n{}", clean_src);
+
+
+
+
+
+
+
+
+
+
+
+    let include_src : String = include_headers(&clean_src);
+
+    //let no_def_src : String = get_defines(spliced_src, defines);
+
+    //          TODO :
+    //          - get cc defines (v)
+    //          - remove comments (v)
+    //          - tokenise
+    //          - save defines to a map
+    //          - include includes
+    //          - expand macros
+    //          - resolve ifdefs
+    //          - handle line error and pragma
+
+    process::exit(0);
+}
+
