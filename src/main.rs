@@ -344,7 +344,7 @@ fn include_headers(src : &String) -> String
 // break down source file into tokens and trailing chars
 fn tokenise(src : &mut String) -> Vec<(String, String)>
 {
-    let operators : Vec<(String) = ("(", ")", "[", "]", "<", ">", "-",
+    let operators : Vec<(String)> = ("(", ")", "[", "]", "<", ">", "-",
                                     "+", "*", "&", "/", "%", ";", ".",
                                     "{", "}", ",", "=", "!", "~", "^",
                                     "?", ":", "|");
@@ -403,7 +403,7 @@ fn tokenise(src : &mut String) -> Vec<(String, String)>
     return tokens;
 }
 // recursively resolve macros
-resolve_simple_macro(word : String, defines : Vec<(String, String)>) -> String
+fn resolve_simple_macro(word : String, defines : Vec<(String, String)>) -> String
 {
     if defines.contains(word)
     {
@@ -411,19 +411,57 @@ resolve_simple_macro(word : String, defines : Vec<(String, String)>) -> String
     }
     else
     {
-        return mac;
+        return word;
     }
+}
+// accumulate true block into acc, 
+// block selector is true if the first block is the one to pick
+// this funcion must keep track of nested conditionals
+fn get_block(&mut acc : Vec<(String, String)>,
+            feed : Vec<(String, String)>,
+            i : u32,
+            block_selector : bool) -> u32
+{
+    let mut j : u32 = i;
+    // skip first line
+    while (feed[j].1.contains('\n') == false) { j += 1; }
+    // keep depth counter, only break for depth == 0 && (token == #endif)
+    let mut depth : u16 = 0;
+    let mut else_encountered : bool = false;
+    while ( !(depth == 0 && feed[j].0 == "#endif") )
+    {
+        // update depth
+        if feed[j].0 == "#endif"
+        {
+            depth -= 1;
+        }
+        else if (feed[j].0 == "#if") || (feed[j].0 == "#ifdef")
+        {
+            depth += 1;
+        }
+        // else_encountered = depth == 0 && token == #else/#elif
+        if depth == 0 && (feed[j].0 == "#else" || feed[j].0 == "#elif") 
+        {
+            else_encountered = true;
+        };
+        // copy control = block_selector^else_encountered
+        if block_selector ^ else_encountered == true { acc.push(feed[j]); }
+        j += 1;
+    }
+    // skip last line
+    while (feed[j].1.contains('\n') == false) { j += 1; }
+    return j;
 }
 
 // This function does quite a few things.
 // It expands macros, and resolves conditionals
 fn macros_and_conds(&mut tokens : Vec<(String, String)>,
-                    &mut defines : HashMap<String, String>) -> Vec<(String, String)>
+                    &mut defines : HashMap<String, String>)
+                    -> Vec<(String, String)>
 {
     let mut fin : Vec<(String, String)> = Vec::with_capacity(10000);
-    let mut lines : u16 = 0;
     let mut acc : Vec<(String, String)> = Vec::with_capacity(10000);
-    let mut i : u16 = 0;
+    let mut i : u32 = 0;
     let mut feed : Vec<(String, String)> = tokens;
     
     //feed = acc.append(feed.clone().split_off(i));
@@ -442,12 +480,23 @@ fn macros_and_conds(&mut tokens : Vec<(String, String)>,
             {
                 "#ifdef" => {
                     let mac : (String, String) = feed[i + 1];
-                    if defines.contains(mac.0)
-                    {
-                        acc.clean();
-                        // continue this shit
-                    }
+                    // get tokens until end of true block
+                    // get index for splitting
+                    // point feed to right side
+                    // get block ignores the delimitor lines
+                    // #ifdef sex
+                    //      aaaa
+                    // #else
+                    //      bbbb
+                    // #endif
+                    // acc = (aaaa && sex) || (bbbb && !sex)
+                    // spli_index = i + 5
+                    let split_index : u32 = get_block(&mut acc, feed, i, defines.contains(mac.0)); 
+                    fin = fin.append(acc.clone());
+                    feed = acc.append(feed.clone().split_off(split_index));
+                    i = 0;
                 }
+                _ => {}
             }
         }
     }
@@ -469,7 +518,7 @@ fn macros_and_conds(&mut tokens : Vec<(String, String)>,
 //        {
 //            if trailer.contains('\n') { lines += 1; }
 //            match word.as_str
-            {
+            //{
                 // define new macro :
                 // - reg macro (value, or true)
                 // - func macro (static arg, or va arg)
@@ -509,7 +558,7 @@ fn macros_and_conds(&mut tokens : Vec<(String, String)>,
 //        }
 
     
-    return _;
+    return fin;
 }
 fn main() 
 {
