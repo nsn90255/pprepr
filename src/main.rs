@@ -344,10 +344,10 @@ fn include_headers(src : &String) -> String
 // break down source file into tokens and trailing chars
 fn tokenise(src : &mut String) -> Vec<(String, String)>
 {
-    let operators : Vec<(String)> = ("(", ")", "[", "]", "<", ">", "-",
+    let operators : Vec<&str> = vec!["(", ")", "[", "]", "<", ">", "-",
                                     "+", "*", "&", "/", "%", ";", ".",
                                     "{", "}", ",", "=", "!", "~", "^",
-                                    "?", ":", "|");
+                                    "?", ":", "|"];
     // token string array for 10k words
     let mut tokens : Vec<(String, String)> = Vec::with_capacity(10000);
     // tokenise string
@@ -375,7 +375,7 @@ fn tokenise(src : &mut String) -> Vec<(String, String)>
                     trailer.clear();
                 }
                 // check for operators
-                if operators.contains(c)
+                if operators.contains(&c.to_string().as_str())
                 {
                     // push previous pair
                     token.clear();
@@ -403,11 +403,11 @@ fn tokenise(src : &mut String) -> Vec<(String, String)>
     return tokens;
 }
 // recursively resolve macros
-fn resolve_simple_macro(word : String, defines : Vec<(String, String)>) -> String
+fn resolve_simple_macro(word : String, defines : HashMap<String, String>) -> String
 {
-    if defines.contains(word)
+    if defines.contains_key(&word)
     {
-        return resolve_simple_macro(defines(word));
+        return resolve_simple_macro(defines.get(&word).unwrap().to_string(), defines);
     }
     else
     {
@@ -417,18 +417,18 @@ fn resolve_simple_macro(word : String, defines : Vec<(String, String)>) -> Strin
 // accumulate true block into acc, 
 // block selector is true if the first block is the one to pick
 // this funcion must keep track of nested conditionals
-fn get_block(&mut acc : Vec<(String, String)>,
+fn get_block(acc : &mut Vec<(String, String)>,
             feed : Vec<(String, String)>,
-            i : u32,
-            block_selector : bool) -> u32
+            i : usize,
+            block_selector : bool) -> usize
 {
-    let mut j : u32 = i;
+    let mut j : usize = i;
     // skip first line
-    while (feed[j].1.contains('\n') == false) { j += 1; }
+    while feed[j].1.contains('\n') == false { j += 1; }
     // keep depth counter, only break for depth == 0 && (token == #endif)
     let mut depth : u16 = 0;
     let mut else_encountered : bool = false;
-    while ( !(depth == 0 && feed[j].0 == "#endif") )
+    while !(depth == 0 && feed[j].0 == "#endif")
     {
         // update depth
         if feed[j].0 == "#endif"
@@ -445,41 +445,41 @@ fn get_block(&mut acc : Vec<(String, String)>,
             else_encountered = true;
         };
         // copy control = block_selector^else_encountered
-        if block_selector ^ else_encountered == true { acc.push(feed[j]); }
+        if block_selector ^ else_encountered == true { acc.push(feed[j].clone()); }
         j += 1;
     }
     // skip last line
-    while (feed[j].1.contains('\n') == false) { j += 1; }
+    while feed[j].1.contains('\n') == false { j += 1; }
     return j;
 }
 
 // This function does quite a few things.
 // It expands macros, and resolves conditionals
-fn macros_and_conds(&mut tokens : Vec<(String, String)>,
-                    &mut defines : HashMap<String, String>)
+fn macros_and_conds(tokens : &mut Vec<(String, String)>,
+                    defines : &mut HashMap<String, String>)
                     -> Vec<(String, String)>
 {
     let mut fin : Vec<(String, String)> = Vec::with_capacity(10000);
     let mut acc : Vec<(String, String)> = Vec::with_capacity(10000);
-    let mut i : u32 = 0;
-    let mut feed : Vec<(String, String)> = tokens;
-    
+    let mut i : usize = 0;
+    let mut feed : Vec<(String, String)> = tokens.to_vec();
+    let mut split_index : usize = 0;
     //feed = acc.append(feed.clone().split_off(i));
     //i = 0;
-
     while i < feed.len()
     {
-        if defines.contains(word)
+        let word : String = feed[i].0.clone();
+        let trailer : String = feed[i].1.clone();
+        if defines.contains_key(&word)
         {
-            fin.push( (defines.(word), trailer) );
+            //fin.push( (defines(word), trailer) );
         }
         else
         {
-            let (word, trailer) : (String, String) = feed[i]
-            match word
+            match word.as_str()
             {
                 "#ifdef" => {
-                    let mac : (String, String) = feed[i + 1];
+                    let mac : String = feed[i + 1].0.clone();
                     // get tokens until end of true block
                     // get index for splitting
                     // point feed to right side
@@ -491,73 +491,17 @@ fn macros_and_conds(&mut tokens : Vec<(String, String)>,
                     // #endif
                     // acc = (aaaa && sex) || (bbbb && !sex)
                     // spli_index = i + 5
-                    let split_index : u32 = get_block(&mut acc, feed, i, defines.contains(mac.0)); 
-                    fin = fin.append(acc.clone());
-                    feed = acc.append(feed.clone().split_off(split_index));
+                    split_index = get_block(&mut acc, feed.clone(), i, defines.contains_key(&mac)); 
+                    acc.append(&mut feed.clone().split_off(split_index));
+                    feed = acc.clone();
                     i = 0;
                 }
-                _ => {}
+                _ => {
+                    fin.push((word, trailer));
+                }
             }
         }
     }
-
-    // for every token available, first check if it's a macro to resolve
-//    while let (word, trailer) : (String, String) = tokens.next()
-//    {
-//        if trailer.contains("\n")
-//        {
-//            lines += 1;
-//        }
-//
-//        // TODO : REWORK FOR FUNCTION MACROS & va_arg macros
-//        if defines.contains(word)
-//        {
-//            fin.push( (defines.(word), trailer) );
-//        }
-//        else
-//        {
-//            if trailer.contains('\n') { lines += 1; }
-//            match word.as_str
-            //{
-                // define new macro :
-                // - reg macro (value, or true)
-                // - func macro (static arg, or va arg)
-//                "#define" => {
-//                    // get tokens until end on line
-//                    let mut acc : Vec<(String, String)> = Vec::with_capacity(10000);
-//                    while let next_token = tokens.next()
-//                    {
-//                        acc.push(next_token);
-//                        if next_token.1.contains('\n')
-//                        {
-//                            break;
-//                        }
-//                    }
-//                    handle_define(acc)
-//                }
-
-//                "#ifdef" => {
-//                    let next = tokens.next()
-//                    if handle_ifdef(next) == true
-//                    {
-//                        do
-//                        {
-//                            if next.1.contains('\n')
-//                            {
-//                                break;
-//                            }
-//                        } while next = tokens.next();
-//                        
-//                    }
-//                }
-//                _ => {
-//                    _final.push_str(word);
-//                    _final.push_str(trailer);
-//                }
-//            }
-//        }
-
-    
     return fin;
 }
 fn main() 
@@ -605,7 +549,7 @@ fn main()
     println!("The file after the includes is {}", included_src);
     
     // tokenise
-    let tokens : Vec<(String, String)> = tokenise(&mut included_src);
+    let mut tokens : Vec<(String, String)> = tokenise(&mut included_src);
     println!("\nThe tokens array is {} tokens long", tokens.len());
     for t in &tokens
     {
@@ -626,8 +570,7 @@ fn main()
 //    }
     
     // start preprocessing
-    let final_src : String = macros_and_conds(&mut tokens, &mut define_map);
-    //println!("{}", final_src);
+    let _final_src : Vec<(String, String)> = macros_and_conds(&mut tokens, &mut define_map);
     
     process::exit(0);
 }
